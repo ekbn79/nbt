@@ -19,7 +19,9 @@ export const find = (rows, id) => rows.find(r => r.id === id);
 
 export function projectMoney(D, p) {
   const m = by(D.money, 'project_id', p.id), of = k => sum(by(m, 'kind', k), r => r.amount);
-  return { original: Number(p.approved_amount), approved: Number(p.approved_amount) + of('budget_change'), released: of('release'), spent: of('spend'), entries: m };
+  // Some projects only have a published contract, not an approved budget. That is said wherever the amount is shown.
+  const basis = p.approved_amount != null ? 'approved' : p.contract_amount != null ? 'contract' : null, start = Number(p.approved_amount ?? p.contract_amount ?? 0);
+  return { basis, original: start, approved: start + of('budget_change'), released: of('release'), spent: of('spend'), entries: m };
 }
 export const isConfirmed = (D, r) => r.status === 'published' && r.agree - r.disagree >= D.settings.confirmations_needed;
 export function communityProgress(D, p) {
@@ -38,7 +40,11 @@ export function projectChecks(D, p, today) {
     out.at(-1).position_id = s.position_id || p.position_id;
   }
   if (p.status !== 'active') return out;
-  if (p.start_date && daysBetween(p.start_date, today) > 90 && !m.released) add('money', 'gap', p.id + ':none', 'No release recorded', `${p.title} was approved ${kwacha(m.approved)}. No release of money has been recorded here.`, addDays(p.start_date, 90));
+  if (p.source_id) { // From the government dashboard, which publishes dates and progress but no releases.
+    const over = p.end_date && p.progress != null && p.progress < 100 ? daysBetween(p.end_date, today) : 0, since = p.start_date ? daysBetween(p.start_date, today) : 0;
+    if (over > 0) add('late', 'late', p.id + ':end', 'Past its end date and not finished', `${p.title} was due by ${fmtDate(p.end_date)}. The government dashboard shows it ${p.progress}% done.`, p.end_date);
+    else if (p.progress === 0 && since > 90) add('late', 'gap', p.id + ':start', 'No progress shown since it was due to start', `${p.title} was due to start on ${fmtDate(p.start_date)}. The government dashboard still shows 0%.`, addDays(p.start_date, 90));
+  } else if (p.start_date && daysBetween(p.start_date, today) > 90 && !m.released) add('money', 'gap', p.id + ':none', 'No release recorded', `${p.title} was approved ${kwacha(m.approved)}. No release of money has been recorded here.`, addDays(p.start_date, 90));
   if (p.progress != null && m.approved && m.spent / m.approved * 100 - p.progress > 20) add('money', 'check', p.id + ':ahead', 'Spending is ahead of the work', `${Math.round(m.spent / m.approved * 100)}% of the budget is spent and the work is reported ${p.progress}% done.`, p.progress_date);
   if (m.spent > m.released && m.released) add('money', 'check', p.id + ':over', 'More spent than released', `${kwacha(m.spent)} spent against ${kwacha(m.released)} released.`, today);
   const undocumented = m.entries.filter(e => e.kind === 'spend' && !e.ref && !e.url);
@@ -46,6 +52,13 @@ export function projectChecks(D, p, today) {
   if (c && p.progress != null && p.progress - c.percent >= 20) add('reports', 'check', p.id + ':gap' + c.on, 'The community sees less work done', `The office reports ${p.progress}%. Confirmed community visits put it at ${c.percent}%.`, c.on);
   if (p.progress_date && daysBetween(p.progress_date, today) > 90) add('late', 'gap', p.id + ':silent', 'No progress update for three months', `The last update was ${fmtDate(p.progress_date)}.`, addDays(p.progress_date, 90));
   return out;
+}
+
+/** The constituency fund projects on the government dashboard, counted. */
+export function fundProjects(D, today, area_id) {
+  const all = D.projects.filter(p => p.source_id && (!area_id || p.area_id === area_id)), priced = all.filter(p => p.contract_amount != null);
+  return { all, priced, value: sum(priced, p => p.contract_amount), idle: all.filter(p => p.status === 'active' && p.progress === 0 && p.start_date && p.start_date <= today).length,
+    over: all.filter(p => p.status === 'active' && p.end_date && p.end_date < today && p.progress != null && p.progress < 100).length, done: all.filter(p => p.status === 'completed').length };
 }
 
 /** Fund release pace: what the current pace leads to by year end and what full release would take. */

@@ -5,10 +5,10 @@ import { drawCharts } from './charts.js';
 import { h, icon } from './html.js';
 import { allAlerts, wants, localToday, checkRecord } from './rules.js';
 
-const S = { D: null, me: store.me(), ui: {}, live: store.live, photoUrl: store.photoUrl, verdict: '', outbox: 0, draft: ls.get('nbt.draft', {}), push: 'none', canInstall: false };
+const S = { D: null, me: store.me(), ui: {}, live: store.live, photoUrl: store.photoUrl, grievances: store.live && !!config.grievances, grievance: {}, verdict: '', outbox: 0, draft: ls.get('nbt.draft', {}), push: 'none', canInstall: false };
 const main = document.getElementById('main'), toast = document.getElementById('toast');
 const NAV = [['home', 'Home'], ['budget', 'Budget'], ['projects', 'Projects'], ['goals', 'Goals'], ['people', 'People'], ['record', 'Record']];
-const ROUTES = { home: 'home', budget: 'budget', projects: 'projects', project: 'project', council: 'council', goals: 'goals', goal: 'goal', people: 'people', office: 'office', alerts: 'alerts', report: 'report', record: 'record', me: 'me', manage: 'manage', more: 'more' };
+const ROUTES = { home: 'home', budget: 'budget', projects: 'projects', project: 'project', council: 'council', goals: 'goals', goal: 'goal', people: 'people', office: 'office', alerts: 'alerts', report: 'report', grievance: 'grievance', record: 'record', me: 'me', manage: 'manage', more: 'more' };
 const LINK = /^#(access_token|error)=/; // how an emailed sign-in link comes back
 const TOP = { project: 'projects', council: 'budget', goal: 'goals', office: 'people' };
 const route = () => { const s = location.hash.slice(1), i = s.indexOf('-'), k = i < 0 ? s : s.slice(0, i); return Object.hasOwn(ROUTES, k) ? [k, i < 0 ? null : s.slice(i + 1)] : ['home', null]; };
@@ -32,6 +32,7 @@ function render() {
   if (shown === here && main.childNodes.length) { t.id = ''; const y = [...t.childNodes], x = [...main.childNodes]; y.forEach((n, i) => x[i] ? morph(x[i], n) : main.append(n)); x.slice(y.length).forEach(n => n.remove()); } else main.replaceChildren(...t.childNodes);
   const first = !shown && shown !== here; if (shown !== here && !first) { scrollTo(0, 0); main.querySelector('h1')?.focus({ preventScroll: true }); } shown = here || '#home';
   if (!here) shown = '';
+  if (k === 'record' && !S.D.record && !render.busy) { render.busy = true; store.loadRecord().then(r => { S.D.record = r; }, e => say(e instanceof TypeError ? 'No connection. The record needs one to load.' : e.message, true)).finally(() => { render.busy = false; if (S.D.record) render(); }); }
   document.getElementById('tip').hidden = true; drawCharts(main);
   const unread = S.mineAlerts.filter(a => !S.me.read.includes(a.key)).length, cur = TOP[k] || k, count = unread ? h`<em>${unread > 99 ? '99+' : unread}<span class="vh"> unread</span></em>` : '';
   document.getElementById('nav').innerHTML = [...NAV, ...(['editor', 'admin'].includes(S.me.role) ? [['manage', 'Manage']] : [])].map(([to, t]) => h`<a href="#${to}" ${cur === to && 'aria-current="page"'.replaceAll('"', '')}>${t}</a>`.s).join('');
@@ -77,6 +78,8 @@ const ACTS = {
   confirm: d => run(() => store.confirmReport(d.id, !!d.yes), 'Thank you. Your check is counted.'),
   scenario: d => { S.ui.rev = +d.rev; S.ui.spend = +d.spend; render(); for (const k of ['rev', 'spend']) document.getElementById(k).value = S.ui[k]; },
   toggle: d => { S.ui[d.key] = !S.ui[d.key]; render(); }, more: () => { S.ui.more = (S.ui.more || 60) + 60; render(); }, moreRecord: () => { S.ui.recordN = (S.ui.recordN || 40) + 100; render(); },
+  stage: d => { S.ui.work = d.v; S.ui.area = d.area; S.ui.flag = false; S.ui.q = S.ui.sector = S.ui.fund = ''; location.hash = '#projects'; render(); },
+  again: () => { S.grievance = {}; render(); },
   scope: d => { S.ui.scope = d.v; render(); }, form: d => { S.ui.form = d.v; render(); },
   verify: async () => { S.verdict = 'Checking…'; render(); const bad = await checkRecord(S.D.record); S.verdict = bad ? `Entry ${bad.seq} does not match. The record has been altered from there on.` : `All ${S.D.record.length} entries match. Nothing has been altered.`; render(); },
   copy: d => navigator.clipboard.writeText(d.text).then(() => say('Copied.'), () => say('Copying is blocked here. Select the text instead.', true)),
@@ -114,6 +117,12 @@ const FORMS = {
     if (!store.live) { if (t === 'milestones') Object.assign(row, { done_date: null, evidence: '' }); if (t === 'commitments') Object.assign(row, { kept_on: null, evidence: '' }); if (t === 'projects') Object.assign(row, { progress: null, progress_date: null }); }
     if (await run(() => store.insert(t, [row]), 'Added to the record.')) f.reset();
   },
+  async grievance(f, v) {
+    // The code is made here, so sending twice after a lost connection still files one complaint.
+    const code = f.dataset.code ||= 'NBT-' + [...crypto.getRandomValues(new Uint8Array(12))].map(b => 'ABCDEFGHJKMNPQRSTVWXYZ23456789'[b % 30]).join('');
+    await run(async () => { S.grievance = { filed: { ...await store.grievance({ action: 'file', code, ...v }), code } }; }, 'Your complaint was received.'); if (S.grievance.filed) scrollTo(0, 0);
+  },
+  follow: (f, v) => run(async () => { S.grievance = { ...S.grievance, found: null }; S.grievance.found = await store.grievance({ action: 'status', reference: v.reference.trim().toUpperCase(), code: v.code.trim().toUpperCase() }); }),
   role: (f, v) => run(() => store.setRole(v.email, v.role, v.position_id), 'Role saved.'),
   link: (f, v) => { const at = v.link.indexOf('#'); if (at < 0 || !LINK.test(v.link.slice(at))) return say('That address is not from an email link. Copy all of it, including the part after #.', true); location.hash = v.link.slice(at); },
   password: (f, v) => run(async () => { await store.setPassword(v.password); S.newPw = false; }, 'Your new password is saved.').then(ok => ok && f.reset()),
@@ -153,7 +162,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('submit', async e => { const f = e.target; e.preventDefault(); if (f.dataset.busy) return; f.dataset.busy = 1; const b = [...f.querySelectorAll('button')]; b.forEach(x => { x.disabled = true; }); try { await FORMS[f.dataset.form](f, Object.fromEntries(new FormData(f)), e.submitter?.value); } finally { delete f.dataset.busy; b.forEach(x => { x.disabled = false; }); } });
 const isLink = () => store.live && LINK.test(location.hash);
-addEventListener('hashchange', () => { if (isLink()) { location.reload(); return; } S.verdict = ''; S.ui.speed = 1; render(); });
+addEventListener('hashchange', () => { if (isLink()) { location.reload(); return; } S.verdict = ''; S.grievance = {}; S.ui.speed = 1; render(); });
 addEventListener('online', flush);
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; S.canInstall = true; render(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && store.live && Date.now() - (S.at || 0) > 6e4) { S.at = Date.now(); reload().then(render, () => {}); } });
