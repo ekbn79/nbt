@@ -36,7 +36,11 @@ npm test                                  # checks, totals and forecasts
 
 With `app/js/config.js` empty, it uses the built-in data and keeps changes in that browser.
 
-## Go live
+## Live copy
+
+https://ekbn79.github.io/nbt/ is served from the `gh-pages` branch: the `app` folder plus a filled-in `js/config.js`. To update it, copy the changed `app` files onto that branch and keep its `config.js`.
+
+## Set up another copy
 
 1. Create a Supabase project of its own. Link it with `supabase link`, then run `supabase db push` and load `supabase/seed.sql`.
 2. Tell it its own addresses:
