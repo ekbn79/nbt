@@ -39,16 +39,14 @@ With `app/js/config.js` empty, it uses the built-in data and keeps changes in th
 ## Go live
 
 1. Create a Supabase project of its own. Link it with `supabase link`, then run `supabase db push` and load `supabase/seed.sql`.
-2. Make notification keys with `npx web-push generate-vapid-keys`.
-3. Set the function secrets `CRON_SECRET`, `VAPID_SUBJECT` (an https or mailto address), `VAPID_PUBLIC` and `VAPID_PRIVATE`. Then run `supabase functions deploy notify --no-verify-jwt`.
-4. Turn on the `pg_cron` and `pg_net` extensions and schedule it every 15 minutes:
+2. Tell it its own addresses:
    ```sql
-   select vault.create_secret('<CRON_SECRET>', 'cron_secret');
-   select cron.schedule('notify', '*/15 * * * *', $$ select net.http_post(
-     url := 'https://<project>.supabase.co/functions/v1/notify', timeout_milliseconds := 60000,
-     headers := jsonb_build_object('x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret'))) $$);
+   select vault.create_secret('https://<project>.supabase.co', 'project_url');
+   select vault.create_secret('https://<where the app is hosted>/', 'site_url');
    ```
-5. Put the project address, publishable key and `VAPID_PUBLIC` in `app/js/config.js`. Host the `app` folder on any https site.
+3. Run `supabase functions deploy notify --no-verify-jwt`. It checks its own secret. It runs every 15 minutes and makes its notification keys on the first run.
+4. Read the public key with `select decrypted_secret from vault.decrypted_secrets where name = 'push_public';`.
+5. Put the project address, publishable key and that public key in `app/js/config.js`. Host the `app` folder on any https site.
 6. Create your account in the app, then make it the first administrator:
    ```sql
    update profiles set role = 'admin' where user_id = (select id from auth.users where email = '<your email>');

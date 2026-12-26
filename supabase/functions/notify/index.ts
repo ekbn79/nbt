@@ -22,8 +22,14 @@ async function same(a: string, b: string) {
 
 Deno.serve(async (req) => {
   try {
-    if (!await same(req.headers.get('x-cron-secret') ?? '', env('CRON_SECRET'))) return new Response('Not allowed', { status: 401 });
-    webpush.setVapidDetails(env('VAPID_SUBJECT'), env('VAPID_PUBLIC'), env('VAPID_PRIVATE'));
+    const config = async () => { const { data, error } = await db.rpc('notify_config'); if (error) throw new Error(`config: ${error.message}`); return data; };
+    let c = await config();
+    if (!c.cron_secret || !await same(req.headers.get('x-cron-secret') ?? '', c.cron_secret)) return new Response('Not allowed', { status: 401 });
+    if (!c.push_public) { // First run: make this tracker's own notification keys.
+      const k = webpush.generateVAPIDKeys(), { error } = await db.rpc('save_push_keys', { pub: k.publicKey, priv: k.privateKey });
+      if (error) throw new Error(`keys: ${error.message}`); c = await config();
+    }
+    webpush.setVapidDetails(c.site_url, c.push_public, c.push_private);
     const rows = await Promise.all(TABLES.map((t) => all(t, 'id')));
     const { data: settings, error } = await db.from('settings').select('*').single(); if (error) throw error;
     const D: any = { settings, ...Object.fromEntries(TABLES.map((t, i) => [t, rows[i]])) };
