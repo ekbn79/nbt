@@ -87,10 +87,13 @@ function liveStore() {
   return {
     live: true,
     async load() {
-      const got = await Promise.all([...TABLES.map(t => all(t)), all('record', 'seq'), loadMe()]);
-      D = Object.fromEntries(TABLES.map((t, i) => [t, got[i]])); D.settings = D.settings[0] || fail('The tracker has no settings yet. Run the seed file.'); D.record = got[TABLES.length];
-      ls.set('nbt.cache', { ...D, record: [] }); return D;
+      const got = await Promise.all([...TABLES.map(t => all(t)), loadMe()]);
+      D = Object.fromEntries(TABLES.map((t, i) => [t, got[i]])); D.settings = D.settings[0] || fail('The tracker has no settings yet. Run the seed file.');
+      ls.set('nbt.cache', D); return D;
     },
+    /** Long and seldom read, so it is fetched only when someone opens it. */
+    loadRecord: () => all('record', 'seq'),
+    grievance: body => call('/functions/v1/grievance', { method: 'POST', body: JSON.stringify(body) }),
     cached: () => ls.get('nbt.cache', null),
     me: () => me,
     async signIn(email, password) { keep(await auth('token?grant_type=password', { email, password })); },
