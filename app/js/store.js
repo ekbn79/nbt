@@ -57,8 +57,8 @@ function demoStore() {
 function liveStore() {
   let D, me = { signedIn: false, role: 'visitor', follows: [], prefs: {}, read: [] }, session = ls.get('nbt.session', null);
   const errorText = async r => { let b = {}; try { b = await r.json(); } catch { /* not JSON */ } return b.message || b.msg || b.error_description || `The server answered ${r.status}.`; };
-  async function auth(path, body, token) {
-    const r = await fetch(`${config.url}/auth/v1/${path}`, { method: 'POST', headers: { apikey: config.key, 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+  async function auth(path, body, token, method = 'POST') {
+    const r = await fetch(`${config.url}/auth/v1/${path}`, { method, headers: { apikey: config.key, 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
     if (!r.ok) throw Object.assign(new Error(await errorText(r)), { status: r.status }); return r.status === 204 ? null : r.json();
   }
   const keep = s => { session = s && { access_token: s.access_token, refresh_token: s.refresh_token, expires_at: s.expires_at, user: { id: s.user.id, email: s.user.email } }; if (session) ls.set('nbt.session', session); else ls.del('nbt.session'); };
@@ -95,6 +95,16 @@ function liveStore() {
     me: () => me,
     async signIn(email, password) { keep(await auth('token?grant_type=password', { email, password })); },
     async signUp(email, password) { const s = await auth('signup', { email, password }); if (s.access_token) { keep(s); return true; } return false; },
+    async forgot(email) { await auth(`recover?redirect_to=${encodeURIComponent(location.origin + location.pathname)}`, { email }); },
+    async setPassword(password) { await auth('user', { password }, await token(), 'PUT'); },
+    /** Finishes a confirmation or password link from an email. The address carries the sign-in, so it is cleared at once. */
+    async openLink(hash) {
+      const q = new URLSearchParams(hash.replace(/^#/, ''));
+      if (q.get('error_description')) fail(q.get('error_code') === 'otp_expired' ? 'That email link has expired or was already used. Ask for a new one.' : q.get('error_description'));
+      const access_token = q.get('access_token'), r = await fetch(`${config.url}/auth/v1/user`, { headers: { apikey: config.key, authorization: `Bearer ${access_token}` } });
+      if (!r.ok) fail('That email link has expired. Ask for a new one.');
+      keep({ access_token, refresh_token: q.get('refresh_token'), expires_at: Number(q.get('expires_at')) || 0, user: await r.json() }); return q.get('type');
+    },
     async signOut() { try { await auth('logout', {}, await token()); } finally { keep(null); ls.del('nbt.read'); } },
     async toggleFollow(kind, ref_id) { if (me.follows.some(f => f.kind === kind && f.ref_id === ref_id)) await call(`/rest/v1/follows?kind=eq.${kind}&ref_id=eq.${encodeURIComponent(ref_id)}`, { method: 'DELETE' }); else await post('follows', { kind, ref_id }); },
     async setPrefs(prefs) { await call(`/rest/v1/profiles?user_id=eq.${session.user.id}`, { method: 'PATCH', body: JSON.stringify({ prefs }) }); },
