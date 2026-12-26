@@ -36,7 +36,8 @@ revoke all on function public.cdf_due(int), public.cdf_seen(text[]), public.grie
 grant execute on function public.cdf_due(int), public.cdf_seen(text[]), public.grievance_try(text, int) to service_role;
 
 -- Each run does a little: the project list once a day, otherwise some project pages. Nothing is sent when nothing is due.
+-- It runs from us-east-1 because looking up the dashboard's address failed every time from eu-west-1 and only sometimes from there.
 select cron.schedule('sync-cdf', '7,37 * * * *', $$
   select net.http_post(url := u.decrypted_secret || '/functions/v1/sync-cdf', timeout_milliseconds := 140000,
-    headers := jsonb_build_object('content-type', 'application/json', 'x-cron-secret', s.decrypted_secret), body := '{}'::jsonb)
+    headers := jsonb_build_object('content-type', 'application/json', 'x-region', 'us-east-1', 'x-cron-secret', s.decrypted_secret), body := '{}'::jsonb)
   from vault.decrypted_secrets u, vault.decrypted_secrets s where u.name = 'project_url' and s.name = 'cron_secret' $$);

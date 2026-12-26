@@ -8,8 +8,9 @@ const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), {
 const PAUSE = 500, PAGES = 60, BUDGET = 100_000;
 const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ok = ({ data, error }: any) => { if (error) throw new Error(error.message); return data; };
-const read = async (url: string) => {
-  const r = await fetch(url, { headers: { accept: 'text/html' }, signal: AbortSignal.timeout(20_000) });
+const get = (url: string) => fetch(url, { headers: { accept: 'text/html' }, signal: AbortSignal.timeout(20_000) });
+const read = async (url: string) => { // The dashboard's address often fails to look up for a few seconds.
+  const r = await get(url).catch(() => nap(4000).then(() => get(url))).catch(() => nap(12000).then(() => get(url)));
   if (!r.ok) { await r.body?.cancel(); throw Object.assign(new Error(`${url} answered ${r.status}`), { status: r.status }); }
   return pageData(await r.text());
 };
