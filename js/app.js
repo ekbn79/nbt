@@ -9,6 +9,7 @@ const S = { D: null, me: store.me(), ui: {}, live: store.live, photoUrl: store.p
 const main = document.getElementById('main'), toast = document.getElementById('toast');
 const NAV = [['home', 'Home'], ['budget', 'Budget'], ['projects', 'Projects'], ['goals', 'Goals'], ['people', 'People'], ['record', 'Record']];
 const ROUTES = { home: 'home', budget: 'budget', projects: 'projects', project: 'project', council: 'council', goals: 'goals', goal: 'goal', people: 'people', office: 'office', alerts: 'alerts', report: 'report', record: 'record', me: 'me', manage: 'manage', more: 'more' };
+const LINK = /^#(access_token|error)=/; // how an emailed sign-in link comes back
 const TOP = { project: 'projects', council: 'budget', goal: 'goals', office: 'people' };
 const route = () => { const s = location.hash.slice(1), i = s.indexOf('-'), k = i < 0 ? s : s.slice(0, i); return Object.hasOwn(ROUTES, k) ? [k, i < 0 ? null : s.slice(i + 1)] : ['home', null]; };
 
@@ -114,7 +115,9 @@ const FORMS = {
     if (await run(() => store.insert(t, [row]), 'Added to the record.')) f.reset();
   },
   role: (f, v) => run(() => store.setRole(v.email, v.role, v.position_id), 'Role saved.'),
-  signin: (f, v, how) => run(async () => { if (how === 'up') { if (!await store.signUp(v.email, v.password)) throw new Error('Check your email and open the link to finish, then sign in.'); } else await store.signIn(v.email, v.password); }, 'Signed in.').then(ok => ok && pushState().then(render)),
+  link: (f, v) => { const at = v.link.indexOf('#'); if (at < 0 || !LINK.test(v.link.slice(at))) return say('That address is not from an email link. Copy all of it, including the part after #.', true); location.hash = v.link.slice(at); },
+  password: (f, v) => run(async () => { await store.setPassword(v.password); S.newPw = false; }, 'Your new password is saved.').then(ok => ok && f.reset()),
+  signin: (f, v, how) => how === 'forgot' ? (f.email.reportValidity() && run(() => store.forgot(v.email), 'If that email has an account, a reset link is on its way. It works once.')) : run(async () => { if (how === 'up') { if (!await store.signUp(v.email, v.password)) throw new Error('Check your email and open the link to finish, then sign in. If you already had an account, its password has not changed.'); } else await store.signIn(v.email, v.password); }, 'Signed in.').then(ok => ok && pushState().then(render)),
   async import(f, v) {
     const file = document.getElementById('csv-file').files[0], text = file ? await file.text() : v.csv, out = document.getElementById('import-result'), { rows, errors } = readProjects(text, S.D);
     if (errors.length || !rows.length) { out.replaceChildren(); const t = document.createElement('div'); t.innerHTML = h`<p><b>Nothing was imported.</b> ${rows.length ? 'Fix these rows and try again:' : errors.length ? '' : 'No rows were found.'}</p><ul>${errors.slice(0, 20).map(e => h`<li>${e}</li>`)}</ul>`.s; out.append(...t.childNodes); return; }
@@ -149,14 +152,17 @@ document.addEventListener('input', e => {
   const f = e.target.closest('#report-form'); if (f && e.target.type !== 'file') { S.draft = Object.fromEntries([...new FormData(f)].filter(([n]) => n !== 'photo')); ls.set('nbt.draft', S.draft); }
 });
 document.addEventListener('submit', async e => { const f = e.target; e.preventDefault(); if (f.dataset.busy) return; f.dataset.busy = 1; const b = [...f.querySelectorAll('button')]; b.forEach(x => { x.disabled = true; }); try { await FORMS[f.dataset.form](f, Object.fromEntries(new FormData(f)), e.submitter?.value); } finally { delete f.dataset.busy; b.forEach(x => { x.disabled = false; }); } });
-addEventListener('hashchange', () => { S.verdict = ''; S.ui.speed = 1; render(); });
+const isLink = () => store.live && LINK.test(location.hash);
+addEventListener('hashchange', () => { if (isLink()) { location.reload(); return; } S.verdict = ''; S.ui.speed = 1; render(); });
 addEventListener('online', flush);
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; S.canInstall = true; render(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && store.live && Date.now() - (S.at || 0) > 6e4) { S.at = Date.now(); reload().then(render, () => {}); } });
 
 (async () => {
+  let linkSays = '', linkBad = false;
+  if (isLink()) { const hash = location.hash; history.replaceState(null, '', '#me'); try { S.newPw = await store.openLink(hash) === 'recovery'; linkSays = S.newPw ? 'Signed in. Choose a new password.' : 'Your account is confirmed and you are signed in.'; } catch (e) { linkSays = e instanceof TypeError ? 'No connection. Open the email link again when you are online.' : e.message; linkBad = true; } }
   try { await reload(); S.at = Date.now(); } catch (e) { const c = store.cached?.(); if (!c) { main.innerHTML = h`<div class="wrap"><h1>The tracker could not load</h1><p>${e instanceof TypeError ? 'There is no connection.' : e.message}</p><button onclick="location.reload()">Try again</button></div>`.s; return; } S.D = c; say('No connection. Showing the last copy on this device.', true); }
-  render();
+  render(); if (linkSays) say(linkSays, linkBad);
   try { if ('serviceWorker' in navigator && location.protocol.startsWith('http') && self === top) { await navigator.serviceWorker.register('sw.js'); sw = await navigator.serviceWorker.ready; } } catch { sw = null; }
   await pushState(); render(); notifyNew(); flush();
 })();
